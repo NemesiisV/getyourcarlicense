@@ -70,7 +70,7 @@ async function home(){
     <button class="pri" id="imp">Importar preguntas</button><input type="file" id="f" accept=".json,application/json">`);return bindImport()}
   const at=await attempts(), res=await lastResults(), ses=await get('sesion');
   const sims=at.filter(a=>a.tipo==='simulacro'&&!a.parcial), fail=Object.values(res).filter(v=>!v).length, seen=Object.keys(res).length, total=BANK.preguntas.length;
-  view(`<h1>Clase B · Práctica</h1>
+  view(`<h1>Clase B · Práctica</h1><p class="mut">Versión 5</p>
   <div class="card">Vistas: <b>${seen}</b> de ${total} · Para repasar: <b>${fail}</b><br>
   Simulacros: <b>${sims.length}</b> · Aprobados: <b>${sims.filter(a=>a.aprobado).length}</b>${sims.length?` · Último: <b>${sims[0].puntaje}/${sims[0].maximo}</b>`:''}</div>
   ${ses?'<button class="pri" id="res">Continuar lo pendiente</button>':''}
@@ -111,25 +111,20 @@ const options=(q,sel,reveal)=>q.o.map((o,i)=>{let c='op';
 const explain=q=>`<div class="card"><b>Correcta: ${q.c.map(i=>L[i]).join(', ')}</b><br>${esc(q.e)}${q.warn?`<div class="warn">⚠️ ${esc(q.warn)}</div>`:''}</div>`;
 
 function question(){
-  const it=S.items[S.pos], q=Q(it.n), sim=S.tipo==='simulacro', rev=!sim&&it.listo, last=S.pos===S.items.length-1;
+  const it=S.items[S.pos], q=Q(it.n), sim=S.tipo==='simulacro', last=S.pos===S.items.length-1;
   if(!q){del('sesion');return home()}
   view(`${bar(`${S.pos+1} de ${S.items.length}${sim?' · <b id="clk"></b>':''}`,'Salir')}
-  <div class="card">${it.peso===2?'<div class="warn">Vale 2 puntos</div>':''}${qHead(q)}${options(q,it.sel,rev)}</div>
-  ${rev?`<p class="${same(it.sel,q.c)?'ok':'bad'}"><b>${same(it.sel,q.c)?'✔ Correcta':'✘ Incorrecta'}</b></p>${explain(q)}
-    <textarea id="nota" rows="3" placeholder="Mi nota: ¿por qué me equivoqué?">${esc(it.nota)}</textarea><p></p>`:''}
-  ${!sim&&!it.listo?`<button class="pri" id="chk" ${it.sel.length&&(!q.k||it.sel.length===q.k)?'':'disabled'}>Comprobar</button>`:''}
+  <div class="card">${it.peso===2?'<div class="warn">Vale 2 puntos</div>':''}${qHead(q)}${options(q,it.sel,false)}</div>
   <div class="row"><button id="prev" ${S.pos?'':'disabled'}>Anterior</button>
   <button id="next" ${last?'disabled':''}>Siguiente</button></div>
   <button class="${last?'pri':''}" id="end">Finalizar (${S.items.filter(x=>x.sel.length).length} de ${S.items.length} respondidas)</button>`);
   document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{
-    if(rev)return;const i=+b.dataset.i;
+    const i=+b.dataset.i;
     if(q.k===1)it.sel=[i];
     else if(it.sel.includes(i))it.sel=it.sel.filter(x=>x!==i);
     else if(!q.k||it.sel.length<q.k)it.sel.push(i);
     const y=window.scrollY;put('sesion',S);question();window.scrollTo(0,y)});
-  const ta=document.getElementById('nota');if(ta)ta.oninput=()=>{it.nota=ta.value;put('sesion',S)};
   on('back',home);
-  on('chk',()=>{it.listo=true;put('sesion',S);const y=window.scrollY;question();window.scrollTo(0,y)});
   on('prev',()=>{S.pos--;put('sesion',S);question()});
   on('next',()=>{S.pos++;put('sesion',S);question()});
   on('end',async()=>{const miss=S.items.filter(x=>!x.sel.length).length;
@@ -143,28 +138,35 @@ function question(){
 async function finish(parcial){
   clearInterval(tick);const s=S;if(!s)return;S=null;
   const porTiempo=s.tipo==='simulacro'&&Date.now()-s.id>=MIN;
-  const items=(s.tipo==='simulacro'&&porTiempo?s.items:s.items.filter(x=>x.sel.length)).map(({listo,...x})=>({...x,ok:same(x.sel,Q(x.n).c),correcta:Q(x.n).c}));
-  if(!items.length){await del('sesion');return home()}
-  const puntaje=items.reduce((t,x)=>t+(x.ok?x.peso:0),0), maximo=items.reduce((t,x)=>t+x.peso,0);
+  const items=s.items.map(({listo,...x})=>({...x,ok:same(x.sel,Q(x.n).c),correcta:Q(x.n).c}));
+  if(!porTiempo&&!items.some(x=>x.sel.length)){await del('sesion');return home()}
+  const puntaje=items.reduce((t,x)=>t+(x.ok?x.peso:0),0), maximo=items.reduce((t,x)=>t+(porTiempo||x.sel.length?x.peso:0),0);
   const a={id:s.id,tipo:s.tipo,fecha:new Date(s.id).toISOString(),duracionMs:Math.min(Date.now()-s.id,s.tipo==='simulacro'?MIN:Infinity),puntaje,maximo,items};
-  if(parcial&&!porTiempo){a.parcial=true;a.total=s.items.length}
+  if(parcial&&!porTiempo){a.parcial=true}
+  a.total=items.length;
   if(s.tipo==='simulacro'&&!a.parcial)a.aprobado=puntaje>=33;
   await saveAttempt(a);await del('sesion');detail(a,false);
+}
+
+function resumen(a){
+  const resp=a.items.filter(x=>x.sel.length).length, ok=a.items.filter(x=>x.ok).length, total=a.total||a.items.length;
+  return {resp,ok,total,mal:resp-ok,sin:total-resp};
 }
 
 async function history(){
   const at=await attempts();
   view(`${bar('Historial')}<h1>Intentos</h1>${at.length?at.map(a=>`<button data-id="${a.id}">${fmtDate(a.id)}<br>
-  <span class="mut">${a.tipo}</span> · <b>${a.puntaje}/${a.maximo}</b>${a.parcial?' · sin completar':a.tipo==='simulacro'?` · <span class="${a.aprobado?'ok':'bad'}">${a.aprobado?'Aprobado':'Reprobado'}</span>`:''}</button>`).join(''):'<p>Todavía no hay intentos.</p>'}`);
+  <span class="mut">${a.tipo}</span> · <b>${resumen(a).ok} correctas de ${resumen(a).total}</b>${resumen(a).sin?` · ${resumen(a).sin} sin responder`:''}${a.parcial?' · sin completar':a.tipo==='simulacro'?` · ${a.puntaje}/${a.maximo} pts · <span class="${a.aprobado?'ok':'bad'}">${a.aprobado?'Aprobado':'Reprobado'}</span>`:''}</button>`).join(''):'<p>Todavía no hay intentos.</p>'}`);
   on('back',home);
   document.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>detail(at.find(a=>a.id===+b.dataset.id),false));
 }
 
 function detail(a,onlyBad){
-  const items=onlyBad?a.items.filter(x=>!x.ok):a.items;
-  view(`${bar(fmtDate(a.id),'Historial')}<h1>${a.puntaje}/${a.maximo} ${a.parcial?'· '+Math.round(100*a.puntaje/a.maximo)+'%':a.tipo==='simulacro'?(a.aprobado?'· <span class="ok">Aprobado</span>':'· <span class="bad">Reprobado</span>'):''}</h1>
-  ${a.parcial?`<div class="card">Estado al finalizar: <b>${a.items.length}</b> de ${a.total} respondidas<br><span class="ok">${a.items.filter(x=>x.ok).length} correctas</span> · <span class="bad">${a.items.filter(x=>!x.ok).length} incorrectas</span> · ${a.total-a.items.length} sin responder</div>`:''}
-  <p class="mut">${a.tipo} · ${fmtTime(a.duracionMs)} min · ${a.items.filter(x=>x.ok).length} correctas de ${a.items.length}</p>
+  const items=onlyBad?a.items.filter(x=>!x.ok&&(x.sel.length||!a.parcial)):a.items, r=resumen(a);
+  view(`${bar(fmtDate(a.id),'Historial')}<h1>${r.ok} de ${r.total} correctas</h1>
+  <div class="card"><span class="ok">${r.ok} correctas</span> · <span class="bad">${r.mal} incorrectas</span> · ${r.sin} sin responder
+  ${a.parcial?`<br>Sobre lo respondido: <b>${Math.round(100*a.puntaje/a.maximo)}%</b>`:a.tipo==='simulacro'?`<br>Puntaje: <b>${a.puntaje}/${a.maximo}</b> · ${a.aprobado?'<span class="ok">Aprobado</span>':'<span class="bad">Reprobado</span>'}`:''}</div>
+  <p class="mut">${a.tipo} · ${fmtTime(a.duracionMs)} min</p>
   <button id="flt">${onlyBad?'Ver todas':'Ver solo las incorrectas'}</button>
   ${items.map(x=>{const q=Q(x.n);if(!q)return '';return `<div class="card"><p class="${x.ok?'ok':'bad'}"><b>${x.ok?'✔ Correcta':x.sel.length?'✘ Incorrecta':'✘ Sin responder'}</b>${x.peso===2?' · 2 puntos':''}</p>
    ${qHead(q)}${options(q,x.sel,true)}${explain(q)}<textarea rows="3" data-n="${x.n}" placeholder="Mi nota: ¿por qué me equivoqué?">${esc(x.nota)}</textarea></div>`}).join('')||'<p>Sin errores. 🎉</p>'}
