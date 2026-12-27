@@ -1,0 +1,18 @@
+CLASE B - PRÁCTICA
+
+1. Publicar (una sola vez, desde el computador)
+   - Crea un repositorio en GitHub (por ejemplo "clase-b").
+   - Sube el contenido de esta carpeta. NO subas preguntas-clase-b.json.
+   - Settings > Pages > Deploy from a branch > main / (root) > Save.
+   - En unos minutos tendrás la dirección https://TU-USUARIO.github.io/clase-b/
+
+2. Instalar en el teléfono
+   - iPhone: abre la dirección en Safari > Compartir > Agregar a inicio.
+   - Android: abre la dirección en Chrome > menú > Instalar app.
+
+3. Cargar las preguntas
+   - Pasa preguntas-clase-b.json al teléfono (AirDrop, Drive, cable).
+   - Abre la app DESDE EL ÍCONO y toca "Importar preguntas".
+     (En iPhone, el ícono y Safari guardan los datos por separado.)
+
+4. Respaldo: "Respaldo y datos" > "Exportar historial".

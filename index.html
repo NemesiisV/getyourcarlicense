@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1d4ed8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Clase B">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Clase B · Práctica</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#16181d;--mut:#666e7a;--line:#dde0e6;--pri:#1d4ed8;--ok:#15803d;--okbg:#dcfce7;--bad:#b91c1c;--badbg:#fee2e2;--warn:#fef3c7}
+@media(prefers-color-scheme:dark){:root{--bg:#101216;--card:#1a1d23;--fg:#e8eaed;--mut:#9aa2ad;--line:#2d323b;--pri:#3b6ef5;--ok:#4ade80;--okbg:#123221;--bad:#f87171;--badbg:#3a1618;--warn:#3a2f0b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,sans-serif}
+main{max-width:640px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top)) 14px calc(40px + env(safe-area-inset-bottom))}
+h1{font-size:22px;margin:6px 0 14px}h2{font-size:17px;margin:20px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+button,.btn{display:block;width:100%;min-height:48px;padding:12px 14px;margin-bottom:10px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);font:inherit;text-align:center;cursor:pointer}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:600}
+button:disabled{opacity:.45}
+.op{display:flex;gap:10px;text-align:left}.op b{min-width:20px}
+.op.sel{border:2px solid var(--pri)}
+.op.good{background:var(--okbg);border:2px solid var(--ok)}
+.op.wrong{background:var(--badbg);border:2px solid var(--bad)}
+img{display:block;max-width:100%;max-height:320px;margin:10px auto;border-radius:8px;background:#fff}
+.mut{color:var(--mut);font-size:14px}.ok{color:var(--ok)}.bad{color:var(--bad)}
+.warn{background:var(--warn);border-radius:10px;padding:10px;font-size:14px;margin:8px 0}
+textarea,input[type=number]{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit}
+.row{display:flex;gap:10px}.row>*{flex:1}.row input{margin-bottom:10px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.top a{color:var(--pri);cursor:pointer;padding:8px 0}
+.q{white-space:pre-line;font-weight:600;margin:0 0 10px}
+input[type=file]{display:none}
+</style>
+</head>
+<body>
+<main id="app">Cargando…</main>
+<script>
+"use strict";
+const app=document.getElementById('app'), L='ABCDEF', MIN=45*60*1000;
+let db, BANK=null, S=null, tick=null;
+
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const open=()=>new Promise((ok,no)=>{const r=indexedDB.open('licencia-b',1);
+  r.onupgradeneeded=()=>{r.result.createObjectStore('kv');r.result.createObjectStore('intentos',{keyPath:'id'})};
+  r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const tx=(store,mode,fn)=>new Promise((ok,no)=>{const t=db.transaction(store,mode),r=fn(t.objectStore(store));
+  t.oncomplete=()=>ok(r.result);t.onerror=()=>no(t.error)});
+const get=k=>tx('kv','readonly',s=>s.get(k)), put=(k,v)=>tx('kv','readwrite',s=>s.put(v,k)), del=k=>tx('kv','readwrite',s=>s.delete(k));
+const attempts=async()=>(await tx('intentos','readonly',s=>s.getAll())).sort((a,b)=>b.id-a.id);
+const saveAttempt=a=>tx('intentos','readwrite',s=>s.put(a));
+
+const Q=n=>BANK.preguntas.find(q=>q.n===n);
+const same=(a,b)=>a.length===b.length&&b.every(x=>a.includes(x));
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const fmtDate=t=>new Date(t).toLocaleString('es-CL',{dateStyle:'medium',timeStyle:'short'});
+const fmtTime=ms=>{const s=Math.max(0,Math.round(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const view=h=>{clearInterval(tick);app.innerHTML=h;window.scrollTo(0,0)};
+const on=(id,fn)=>{const e=document.getElementById(id);if(e)e.onclick=fn};
+const bar=(title,back)=>`<div class="top"><a id="back">‹ ${back||'Inicio'}</a><span class="mut">${title}</span></div>`;
+
+/* Estado por pregunta según la última respuesta registrada */
+async function lastResults(){const m={};for(const a of (await attempts()).reverse())for(const it of a.items)if(it.sel.length)m[it.n]=same(it.sel,Q(it.n)?.c||[]);return m}
+
+async function home(){
+  S=null;
+  if(!BANK){view(`<h1>Clase B · Práctica</h1><div class="card">Para empezar, importa el archivo <b>preguntas-clase-b.json</b>. Queda guardado solo en este teléfono.</div>
+    <button class="pri" id="imp">Importar preguntas</button><input type="file" id="f" accept=".json,application/json">`);return bindImport()}
+  const at=await attempts(), res=await lastResults(), ses=await get('sesion');
+  const sims=at.filter(a=>a.tipo==='simulacro'), fail=Object.values(res).filter(v=>!v).length, seen=Object.keys(res).length, total=BANK.preguntas.length;
+  view(`<h1>Clase B · Práctica</h1>
+  <div class="card">Vistas: <b>${seen}</b> de ${total} · Para repasar: <b>${fail}</b><br>
+  Simulacros: <b>${sims.length}</b> · Aprobados: <b>${sims.filter(a=>a.aprobado).length}</b>${sims.length?` · Último: <b>${sims[0].puntaje}/${sims[0].maximo}</b>`:''}</div>
+  ${ses?'<button class="pri" id="res">Continuar lo pendiente</button>':''}
+  <button class="${ses?'':'pri'}" id="sim">Simulacro (35 preguntas, 45 min)</button>
+  <button id="pf" ${fail?'':'disabled'}>Repasar falladas (${fail})</button>
+  <button id="pn" ${seen<total?'':'disabled'}>Practicar no vistas (${total-seen})</button>
+  <button id="pa">Practicar 20 al azar</button>
+  <div class="row"><input type="number" id="num" min="1" max="${total}" placeholder="N.º de pregunta"><button id="go">Ver</button></div>
+  <button id="his">Historial de intentos</button>
+  <button id="inf">Apuntes</button>
+  <button id="bak">Respaldo y datos</button>`);
+  const go=async fn=>{if(ses&&!confirm('Hay un intento sin terminar. ¿Descartarlo?'))return;await del('sesion');fn()};
+  on('res',()=>{S=ses;question()});
+  on('sim',()=>go(startSim));
+  on('pf',()=>go(()=>start('práctica',shuffle(BANK.preguntas.filter(q=>res[q.n]===false).map(q=>q.n)).slice(0,20))));
+  on('pn',()=>go(()=>start('práctica',BANK.preguntas.filter(q=>!(q.n in res)).map(q=>q.n).slice(0,20))));
+  on('pa',()=>go(()=>start('práctica',shuffle(BANK.preguntas.map(q=>q.n)).slice(0,20))));
+  on('go',()=>{const n=+document.getElementById('num').value;if(Q(n))go(()=>start('práctica',[n]))});
+  on('his',history);on('inf',notes);on('bak',backup);
+}
+
+function startSim(){
+  const ns=shuffle(BANK.preguntas.map(q=>q.n)).slice(0,35);
+  const clave=/alcohol|velocidad|casco|cinturón|retención|silla de seguridad/i;
+  const dobles=shuffle(ns.slice()).sort((a,b)=>clave.test(Q(b).t)-clave.test(Q(a).t)).slice(0,3);
+  start('simulacro',ns,dobles);
+}
+function start(tipo,ns,dobles=[]){
+  S={tipo,id:Date.now(),pos:0,items:ns.map(n=>({n,sel:[],nota:'',listo:false,peso:dobles.includes(n)?2:1}))};
+  put('sesion',S);question();
+}
+
+const qHead=q=>`<p class="q">${q.n}. ${esc(q.t)}</p>${q.img?`<img src="${esc(q.img)}" alt="Imagen de la pregunta ${q.n}">`:''}
+  <p class="mut">${q.k===1?'Marca una respuesta':q.k?'Marca '+q.k+' respuestas':'Marca la o las respuestas correctas'}</p>`;
+const options=(q,sel,reveal)=>q.o.map((o,i)=>{let c='op';
+  if(reveal){if(q.c.includes(i))c+=' good';else if(sel.includes(i))c+=' wrong'}else if(sel.includes(i))c+=' sel';
+  return `<button class="${c}" data-i="${i}"><b>${L[i]}</b><span>${esc(o)}${reveal&&sel.includes(i)?' <i class="mut">(tu elección)</i>':''}</span></button>`}).join('');
+const explain=q=>`<div class="card"><b>Correcta: ${q.c.map(i=>L[i]).join(', ')}</b><br>${esc(q.e)}${q.warn?`<div class="warn">⚠️ ${esc(q.warn)}</div>`:''}</div>`;
+
+function question(){
+  const it=S.items[S.pos], q=Q(it.n), sim=S.tipo==='simulacro', rev=!sim&&it.listo, last=S.pos===S.items.length-1;
+  if(!q){del('sesion');return home()}
+  view(`${bar(`${S.pos+1} de ${S.items.length}${sim?' · <b id="clk"></b>':''}`,'Salir')}
+  <div class="card">${it.peso===2?'<div class="warn">Vale 2 puntos</div>':''}${qHead(q)}${options(q,it.sel,rev)}</div>
+  ${rev?`<p class="${same(it.sel,q.c)?'ok':'bad'}"><b>${same(it.sel,q.c)?'✔ Correcta':'✘ Incorrecta'}</b></p>${explain(q)}
+    <textarea id="nota" rows="3" placeholder="Mi nota: ¿por qué me equivoqué?">${esc(it.nota)}</textarea><p></p>`:''}
+  ${!sim&&!it.listo?`<button class="pri" id="chk" ${it.sel.length&&(!q.k||it.sel.length===q.k)?'':'disabled'}>Comprobar</button>`:''}
+  <div class="row"><button id="prev" ${S.pos?'':'disabled'}>Anterior</button>
+  ${last?`<button class="pri" id="end">Terminar</button>`:`<button id="next">Siguiente</button>`}</div>`);
+  document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{
+    if(rev)return;const i=+b.dataset.i;
+    if(q.k===1)it.sel=[i];
+    else if(it.sel.includes(i))it.sel=it.sel.filter(x=>x!==i);
+    else if(!q.k||it.sel.length<q.k)it.sel.push(i);
+    const y=window.scrollY;put('sesion',S);question();window.scrollTo(0,y)});
+  const ta=document.getElementById('nota');if(ta)ta.oninput=()=>{it.nota=ta.value;put('sesion',S)};
+  on('back',home);
+  on('chk',()=>{it.listo=true;put('sesion',S);const y=window.scrollY;question();window.scrollTo(0,y)});
+  on('prev',()=>{S.pos--;put('sesion',S);question()});
+  on('next',()=>{S.pos++;put('sesion',S);question()});
+  on('end',()=>{const miss=S.items.filter(x=>!x.sel.length).length;
+    if(!miss||confirm(`Quedan ${miss} sin responder. ¿Terminar igual?`))finish()});
+  if(sim){const draw=()=>{const left=S.id+MIN-Date.now();if(left<=0)return finish();const c=document.getElementById('clk');if(c)c.textContent=fmtTime(left)};draw();if(S)tick=setInterval(draw,1000)}
+}
+
+async function finish(){
+  clearInterval(tick);const s=S;if(!s)return;S=null;
+  const items=(s.tipo==='simulacro'?s.items:s.items.filter(x=>x.listo)).map(({listo,...x})=>({...x,ok:same(x.sel,Q(x.n).c),correcta:Q(x.n).c}));
+  if(!items.length){await del('sesion');return home()}
+  const puntaje=items.reduce((t,x)=>t+(x.ok?x.peso:0),0), maximo=items.reduce((t,x)=>t+x.peso,0);
+  const a={id:s.id,tipo:s.tipo,fecha:new Date(s.id).toISOString(),duracionMs:Math.min(Date.now()-s.id,s.tipo==='simulacro'?MIN:Infinity),puntaje,maximo,items};
+  if(s.tipo==='simulacro')a.aprobado=puntaje>=33;
+  await saveAttempt(a);await del('sesion');detail(a,false);
+}
+
+async function history(){
+  const at=await attempts();
+  view(`${bar('Historial')}<h1>Intentos</h1>${at.length?at.map(a=>`<button data-id="${a.id}">${fmtDate(a.id)}<br>
+  <span class="mut">${a.tipo}</span> · <b>${a.puntaje}/${a.maximo}</b>${a.tipo==='simulacro'?` · <span class="${a.aprobado?'ok':'bad'}">${a.aprobado?'Aprobado':'Reprobado'}</span>`:''}</button>`).join(''):'<p>Todavía no hay intentos.</p>'}`);
+  on('back',home);
+  document.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>detail(at.find(a=>a.id===+b.dataset.id),false));
+}
+
+function detail(a,onlyBad){
+  const items=onlyBad?a.items.filter(x=>!x.ok):a.items;
+  view(`${bar(fmtDate(a.id),'Historial')}<h1>${a.puntaje}/${a.maximo} ${a.tipo==='simulacro'?(a.aprobado?'· <span class="ok">Aprobado</span>':'· <span class="bad">Reprobado</span>'):''}</h1>
+  <p class="mut">${a.tipo} · ${fmtTime(a.duracionMs)} min · ${a.items.filter(x=>x.ok).length} correctas de ${a.items.length}</p>
+  <button id="flt">${onlyBad?'Ver todas':'Ver solo las incorrectas'}</button>
+  ${items.map(x=>{const q=Q(x.n);if(!q)return '';return `<div class="card"><p class="${x.ok?'ok':'bad'}"><b>${x.ok?'✔ Correcta':x.sel.length?'✘ Incorrecta':'✘ Sin responder'}</b>${x.peso===2?' · 2 puntos':''}</p>
+   ${qHead(q)}${options(q,x.sel,true)}${explain(q)}<textarea rows="3" data-n="${x.n}" placeholder="Mi nota: ¿por qué me equivoqué?">${esc(x.nota)}</textarea></div>`}).join('')||'<p>Sin errores. 🎉</p>'}
+  <button id="del">Borrar este intento</button>`);
+  on('back',history);on('flt',()=>detail(a,!onlyBad));
+  document.querySelectorAll('textarea').forEach(t=>t.oninput=()=>{a.items.find(x=>x.n===+t.dataset.n).nota=t.value;saveAttempt(a)});
+  on('del',async()=>{if(confirm('¿Borrar este intento?')){await tx('intentos','readwrite',s=>s.delete(a.id));history()}});
+}
+
+function notes(){
+  const html=esc(BANK.info||'').split('\n').map(l=>{
+    l=l.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\*(.+?)\*/g,'<i>$1</i>');
+    if(/^#+ /.test(l))return '<h2>'+l.replace(/^#+ /,'')+'</h2>';
+    if(/^\| :/.test(l))return '';
+    if(l.startsWith('|'))return '<div>'+l.split('|').filter(c=>c.trim()).join(' · ')+'</div>';
+    return l.trim()?'<p>'+l+'</p>':''}).join('');
+  view(`${bar('Apuntes')}<div class="card">${html}</div>`);on('back',home);
+}
+
+function backup(){
+  view(`${bar('Datos')}<h1>Respaldo</h1><div class="card">Tu historial vive solo en este teléfono. Exporta un respaldo de vez en cuando.</div>
+  <button class="pri" id="exp">Exportar historial</button>
+  <button id="rest">Restaurar historial</button><input type="file" id="r" accept=".json,application/json">
+  <button id="imp">Actualizar preguntas</button><input type="file" id="f" accept=".json,application/json">`);
+  on('back',home);bindImport();
+  on('exp',async()=>{
+    const name='historial-clase-b-'+new Date().toISOString().slice(0,10)+'.json';
+    const file=new File([JSON.stringify({formato:'licencia-b-historial',intentos:await attempts()})],name,{type:'application/json'});
+    if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file]});return}catch(e){if(e.name==='AbortError')return}}
+    const u=URL.createObjectURL(file),l=document.createElement('a');l.href=u;l.download=name;l.click();setTimeout(()=>URL.revokeObjectURL(u),5000)});
+  const r=document.getElementById('r');on('rest',()=>r.click());
+  r.onchange=async()=>{try{const d=JSON.parse(await r.files[0].text());
+    if(d.formato!=='licencia-b-historial')throw 0;
+    for(const a of d.intentos)if(Number.isFinite(a.id)&&Array.isArray(a.items))await saveAttempt({...a,puntaje:+a.puntaje,maximo:+a.maximo,duracionMs:+a.duracionMs,tipo:a.tipo==='simulacro'?'simulacro':'práctica'});
+    alert('Historial restaurado.');home()}catch{alert('Ese archivo no es un respaldo válido.')}};
+}
+
+function bindImport(){
+  const f=document.getElementById('f');on('imp',()=>f.click());
+  f.onchange=async()=>{try{
+    const d=JSON.parse(await f.files[0].text());
+    if(d.formato!=='licencia-b'||!d.preguntas.every(q=>Number.isInteger(q.n)&&Array.isArray(q.o)&&Array.isArray(q.c)&&(!q.img||q.img.startsWith('data:image/'))))throw 0;
+    await put('banco',d);BANK=d;navigator.storage?.persist?.();alert(`Se importaron ${d.preguntas.length} preguntas.`);home();
+  }catch{alert('No se pudo importar: elige el archivo preguntas-clase-b.json.')}};
+}
+
+(async()=>{
+  try{db=await open();BANK=await get('banco')||null;await home()}
+  catch(e){app.textContent='No se pudo abrir el almacenamiento. No uses el modo privado.'}
+  if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+})();
+</script>
+</body>
+</html>
