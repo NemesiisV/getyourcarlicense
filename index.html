@@ -23,6 +23,7 @@ button:disabled{opacity:.45}
 .op{display:flex;gap:10px;text-align:left}.op b{min-width:20px}
 .op.sel{border:2px solid var(--pri)}
 .op.good{background:var(--okbg);border:2px solid var(--ok)}
+.op.miss{border:2px dashed var(--ok)}
 .op.wrong{background:var(--badbg);border:2px solid var(--bad)}
 img{display:block;max-width:100%;max-height:320px;margin:10px auto;border-radius:8px;background:#fff}
 .mut{color:var(--mut);font-size:14px}.ok{color:var(--ok)}.bad{color:var(--bad)}
@@ -66,11 +67,11 @@ async function lastResults(){const m={};for(const a of (await attempts()).revers
 
 async function home(){
   S=null;
-  if(!BANK){view(`<h1>Clase B · Práctica</h1><div class="card">Para empezar, importa el archivo <b>preguntas-clase-b.json</b>. Queda guardado solo en este teléfono.</div>
+  if(!BANK){view(`<h1>Clase B · Práctica</h1><div class="card">No se pudieron cargar las preguntas. Revisa tu conexión y vuelve a abrir la app, o importa el archivo <b>preguntas-clase-b.json</b>.</div>
     <button class="pri" id="imp">Importar preguntas</button><input type="file" id="f" accept=".json,application/json">`);return bindImport()}
   const at=await attempts(), res=await lastResults(), ses=await get('sesion');
   const sims=at.filter(a=>a.tipo==='simulacro'&&!a.parcial), fail=Object.values(res).filter(v=>!v).length, seen=Object.keys(res).length, total=BANK.preguntas.length;
-  view(`<h1>Clase B · Práctica</h1><p class="mut">Versión 5</p>
+  view(`<h1>Clase B · Práctica</h1><p class="mut">Versión 6</p>
   <div class="card">Vistas: <b>${seen}</b> de ${total} · Para repasar: <b>${fail}</b><br>
   Simulacros: <b>${sims.length}</b> · Aprobados: <b>${sims.filter(a=>a.aprobado).length}</b>${sims.length?` · Último: <b>${sims[0].puntaje}/${sims[0].maximo}</b>`:''}</div>
   ${ses?'<button class="pri" id="res">Continuar lo pendiente</button>':''}
@@ -106,15 +107,18 @@ function start(tipo,ns,dobles=[]){
 const qHead=q=>`<p class="q">${q.n}. ${esc(q.t)}</p>${q.img?`<img src="${esc(q.img)}" alt="Imagen de la pregunta ${q.n}">`:''}
   <p class="mut">${q.k===1?'Marca una respuesta':q.k?'Marca '+q.k+' respuestas':'Marca la o las respuestas correctas'}</p>`;
 const options=(q,sel,reveal)=>q.o.map((o,i)=>{let c='op';
-  if(reveal){if(q.c.includes(i))c+=' good';else if(sel.includes(i))c+=' wrong'}else if(sel.includes(i))c+=' sel';
-  return `<button class="${c}" data-i="${i}"><b>${L[i]}</b><span>${esc(o)}${reveal&&sel.includes(i)?' <i class="mut">(tu elección)</i>':''}</span></button>`}).join('');
+  let tag='';
+  if(reveal){const m=sel.includes(i),ok=q.c.includes(i);
+    if(ok){c+=m?' good':' miss';tag=m?'✔ la marcaste':'No la marcaste'}else if(m){c+=' wrong';tag='✘ la marcaste'}
+  }else if(sel.includes(i))c+=' sel';
+  return `<button class="${c}" data-i="${i}"><b>${L[i]}</b><span>${esc(o)}${tag?` <i class="mut">(${tag})</i>`:''}</span></button>`}).join('');
 const explain=q=>`<div class="card"><b>Correcta: ${q.c.map(i=>L[i]).join(', ')}</b><br>${esc(q.e)}${q.warn?`<div class="warn">⚠️ ${esc(q.warn)}</div>`:''}</div>`;
 
 function question(){
   const it=S.items[S.pos], q=Q(it.n), sim=S.tipo==='simulacro', last=S.pos===S.items.length-1;
   if(!q){del('sesion');return home()}
   view(`${bar(`${S.pos+1} de ${S.items.length}${sim?' · <b id="clk"></b>':''}`,'Salir')}
-  <div class="card">${it.peso===2?'<div class="warn">Vale 2 puntos</div>':''}${qHead(q)}${options(q,it.sel,false)}</div>
+  <div class="card">${it.peso===2?'<div class="warn">Vale 2 puntos</div>':''}${qHead(q)}${options(q,it.sel,false)}${q.k>1?`<p class="mut">Marcadas: ${it.sel.length} de ${q.k}</p>`:''}</div>
   <div class="row"><button id="prev" ${S.pos?'':'disabled'}>Anterior</button>
   <button id="next" ${last?'disabled':''}>Siguiente</button></div>
   <button class="${last?'pri':''}" id="end">Finalizar (${S.items.filter(x=>x.sel.length).length} de ${S.items.length} respondidas)</button>`);
@@ -204,17 +208,27 @@ function backup(){
     alert('Historial restaurado.');home()}catch{alert('Ese archivo no es un respaldo válido.')}};
 }
 
+const valid=d=>d?.formato==='licencia-b'&&d.preguntas.every(q=>Number.isInteger(q.n)&&Array.isArray(q.o)&&Array.isArray(q.c)&&(!q.img||q.img.startsWith('data:image/')));
+
+/* Banco que viene con la app. Solo reemplaza al guardado si no hay ninguno o trae una versión mayor. */
+async function loadBank(){
+  BANK=await get('banco')||null;
+  try{const r=await fetch('preguntas-clase-b.json'),d=r.ok&&await r.json();
+    if(valid(d)&&(!BANK||d.version>BANK.version)){await put('banco',d);BANK=d;navigator.storage?.persist?.()}
+  }catch{}
+}
+
 function bindImport(){
   const f=document.getElementById('f');on('imp',()=>f.click());
   f.onchange=async()=>{try{
     const d=JSON.parse(await f.files[0].text());
-    if(d.formato!=='licencia-b'||!d.preguntas.every(q=>Number.isInteger(q.n)&&Array.isArray(q.o)&&Array.isArray(q.c)&&(!q.img||q.img.startsWith('data:image/'))))throw 0;
+    if(!valid(d))throw 0;
     await put('banco',d);BANK=d;navigator.storage?.persist?.();alert(`Se importaron ${d.preguntas.length} preguntas.`);home();
   }catch{alert('No se pudo importar: elige el archivo preguntas-clase-b.json.')}};
 }
 
 (async()=>{
-  try{db=await open();BANK=await get('banco')||null;await home()}
+  try{db=await open();await loadBank();await home()}
   catch(e){app.textContent='No se pudo abrir el almacenamiento. No uses el modo privado.'}
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
